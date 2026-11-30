@@ -20,9 +20,10 @@ f_palm = "palm"
 f_table = "table"
 
 
-def build_scene(num_blocks=20):
+def build_scene(num_blocks=20, real=False):
     C = ry.Config()
     # C.addFile("$RAI_PATH/scenarios/pandaSingle.g")
+    # C.addFile("/home/shiping/git/calibration/scenes/single_right/scene_calib.yml")
     C.addFile("../calibration/scenes/single_right/scene_calib.yml")
     C.addFrame("l_gripper", "gripper")
     for i in range(num_blocks):
@@ -31,8 +32,11 @@ def build_scene(num_blocks=20):
         f.setColor([1.0, 0.8, 0.6])
         x = 0.05 + i // (num_blocks / 2) * 0.15
         y = 0.1 + 0.08 * (i % (num_blocks / 2))
-        f.setPosition([x, y, table_height + block_width / 2 + 0.1])
-        f.setQuaternion([1, 0, -1, 0] + 0.03 * np.random.randn(4))
+        f.setPosition([x, y, table_height + block_width / 2 + (0.0 if real else 0.1)])
+        if real:
+            f.setQuaternion([1, 0, -1, 0])
+        else:
+            f.setQuaternion([1, 0, -1, 0] + 0.03 * np.random.randn(4))
         f.setMass(0.1)
         f.setContact(True)
 
@@ -62,7 +66,7 @@ def plan_look(C, camera, obj_name, gripper, objs, verbose=1):
     waypoints = My_KOMO_Helper("look")
     waypoints.setup_sequence(C, 1, 1e-1, 1e-1)  # significant homing bias
     waypoints.komo.addObjective([1.0], ry.FS.positionRel, [obj_name, camera], ry.OT.eq, [1e1, 1e1, 0])  # look at
-    waypoints.komo.addObjective([1.0], ry.FS.positionRel, [obj_name, camera], ry.OT.ineq, [0, 0, -1e1], [0.25])  # keep dist
+    waypoints.komo.addObjective([1.0], ry.FS.positionRel, [obj_name, camera], ry.OT.ineq, [0, 0, -1e1], [0.3])  # keep dist
     waypoints.komo.addObjective([1.0], ry.FS.positionRel, [obj_name, camera], ry.OT.ineq, [0, 0, 1e1], [0.35])  # not too far to aruco?
     waypoints.komo.addObjective([1.0], ry.FS.positionRel, [camera, obj_name], ry.OT.sos, [0, 1e0, 1e0])  # straight from top
     waypoints.komo.addObjective([1.0], ry.FS.qItself, ["panda_joint5", "panda_joint7"], ry.OT.eq, [1e0], [0.0, 0.0])  # straight from top
@@ -117,7 +121,8 @@ def plan_pnp(C, gripper, obj_name, goal_frame, objs, verbose=1):
 
 
 def execute_pnp(C: ry.Config, bot: ry.BotOp, path1, path2, gripper, obj, real):
-    bot.move(path1, [3.0])
+    # bot.move(path1, [3.0])
+    bot.moveAutoTimed(path1, 1., 1.)
     key = bot.wait(C)
     if key == ord("q"):
         return False
@@ -132,7 +137,8 @@ def execute_pnp(C: ry.Config, bot: ry.BotOp, path1, path2, gripper, obj, real):
     if real:
         C.getFrame(obj).setParent(C.getFrame(gripper), True)
 
-    bot.move(path2, [4.0])
+    # bot.move(path2, [4.0])
+    bot.moveAutoTimed(path2, 1., 1.)
     key = bot.wait(C)
     if key == ord("q"):
         return False
@@ -171,7 +177,7 @@ def set_physx_parameters(sim_speed):
     ry.params_add(
         {
             "RealSense/autoExposure": False,
-            "RealSense/exposure": 100,
+            "RealSense/exposure": 200,
             "RealSense/white": 3000,
         }
     )
@@ -183,7 +189,7 @@ def main(verbose=1, sim_speed=1, real=False):
     num_blocks = 8
 
     # -- setup the scene configuration:
-    C = build_scene(num_blocks)
+    C = build_scene(num_blocks, real=real)
     C.view(False, "scene")
     Cgoal = ry.Config()
     Cgoal.addFile("target.yml")
@@ -222,15 +228,16 @@ def main(verbose=1, sim_speed=1, real=False):
             path0 = None
             while path0 is None:
                 path0 = plan_look(C, f_cam, obj_name, f_gripper, objs, verbose=verbose)
-            bot.move(path0, [4.0])
+            # bot.move(path0, [4.0])
+            bot.moveAutoTimed(path0, 1., 1.)
             key = bot.wait(C)
             if key == ord("q"):
                 break
 
             # this is important: you need to sleep, otherwise you grab the image during motion from a pretty undefined pose;
-            time.sleep(0.8)
-            # for _ in range(8):
-            # bot.sync(C, 0.1)
+            # time.sleep(0.8)
+            for _ in range(8):
+                bot.sync(C, 0.1)
 
             # grab image
             q_rgb = bot.get_q()  # memorize the robot pose when taking image
@@ -270,6 +277,11 @@ def main(verbose=1, sim_speed=1, real=False):
             C.getFrame(obj_name).setPosition(X[:3, 3]).setRotationMatrix(X[:3, :3])
             C.view(False)
 
+        if verbose>1:
+            key = bot.wait(C, forTimeToEnd=False)
+            if key==ord('q'):
+                break
+
         # pick-and-place (retry until the plan is feasible)
         path1 = path2 = None
         while path2 is None:
@@ -287,4 +299,4 @@ def main(verbose=1, sim_speed=1, real=False):
 
 
 if __name__ == "__main__":
-    main(verbose=1, sim_speed=5.0, real=False)
+    main(verbose=1, sim_speed=1.0, real=True)
